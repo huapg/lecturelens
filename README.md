@@ -1,88 +1,60 @@
 # LectureLens
 
-**Your blackboard photos, finally useful.**
+课堂黑板照片 → 结构化、可搜索、可复习的本地笔记。原生 HTML / CSS / JavaScript，无后端、无构建步骤。导入时按大学课程清单自动归类，也可在设置中添加自己的科目和关键词。
 
-You photograph the blackboard in every lecture — then never look at those photos again. LectureLens imports the whole pile, tags it by date, subject and topic, turns it into clean searchable notes, and builds flashcards from it.
+## 运行
 
-Free. Open source (MIT). No account, no install, nothing leaves your browser.
+在本目录启动任意静态服务器，例如：
 
-## The problem
-
-Students photograph the blackboard in every lecture. Those photos pile up in the camera roll: unorganized, unsearchable, never reviewed. The knowledge is trapped in images. When exam season comes, nobody can find "that formula from Tuesday's lecture."
-
-Galleries index photos by date, location and face — none of which map to the content on a board. Two hundred near-identical white rectangles as thumbnails, and manual retrieval collapses.
-
-Meanwhile the popular AI note tools (TurboLearn, Otter, Notion AI) are all **audio-first** and **paid** — around $30/month. Nobody built the photo-first tool, and nobody built it free.
-
-## What LectureLens does
-
-1. **Import** — select a batch of blackboard photos from your phone or computer, as you already take them in every lecture.
-2. **Tag** — each photo gets a timestamp (auto from file date), a subject tag and knowledge tags. Tag the whole batch at once, or let the AI suggest tags.
-3. **Read** — a vision model reads the handwriting and takes notes the way a top student would: it distils only the core ideas in its own words, explains *why* things work, and skips routine details. It also extracts the knowledge structure (a concept map) and the procedure (a step-by-step flowchart), rendered as diagrams. Handwriting is also OCR'd locally in the browser (Tesseract.js) so the raw text is searchable too.
-4. **Study** — search anything (notes, tags, formulas, OCR text, concepts), review flashcards, export to Markdown. Or open the handwritten-notes view: the same note rewritten like a real notebook page, in a handwriting font on lined paper, exportable as a PNG to save or share. Exam season stops being a scroll through 400 camera-roll photos.
-
-## Features
-
-- 📷 Batch photo import (multi-select from album or folder)
-- 🏷️ Tagging: timestamp, subject, knowledge tags — batch-apply in one click
-- 📅 Timeline: Today / This week / Earlier
-- 🔍 Full-text search across notes, tags, formulas and OCR text
-- 📝 Structured notes: key points, KaTeX-rendered formulas, summary, common mistakes, exam focus
-- 🧠 Knowledge diagrams: concept map and step-by-step flowchart, rendered from the AI's structured output (Mermaid.js)
-- ✍️ Handwritten notes: the same note rewritten like a real notebook page — handwriting font on lined paper, exportable as PNG
-- 🎨 My note style (v5): upload 3–5 of your old handwritten notes and let the AI learn your style — density, neatness, ink, paper, bullet style — or tune it by hand with sliders. The style profile is stored only in your browser and drives both the handwritten rendering and how many points the AI writes.
-- 🔍 OCR: handwriting recognised locally in your browser, searchable
-- 🃏 Flashcards with a review queue ("Got it" / "Again")
-- ⬇️ Export: single note or all notes as Markdown
-- 📱 Works on any phone or computer — no install, no account
-
-## Try it
-
-Open `index.html` in a browser, or serve the folder:
-
-```bash
-python3 -m http.server 8000
+```sh
+python -m http.server 8080
 ```
 
-Then open http://localhost:8000. Click a sample blackboard photo — it works instantly with pre-computed results, no setup needed.
+然后访问 `http://localhost:8080`。也可直接部署到 GitHub Pages。请通过 HTTP 打开，不要使用 `file://`。
 
-## Use your own AI key (optional)
+## 使用
 
-Sample photos work with no setup. To read your own uploads with real AI, connect an OpenAI-compatible vision endpoint in the "AI settings" section on the page (for example Alibaba Bailian Qwen-VL, or any OpenAI-compatible vision model). Your key is stored only in your browser (localStorage) and sent only to the endpoint you enter.
+主导航依次为「仪表盘 / 全部笔记 / 复习 / 设置」。
 
-## How it works
+1. 「仪表盘」首屏提供搜索框，可搜索标题、标签、公式和照片原文；主按钮用于批量导入照片，也可先打开三张内置示例。
+2. 「全部笔记」按时间浏览笔记，支持科目筛选、搜索、批量标签和导出；录音转写入口在这里。
+3. 导入照片后自动压缩到最宽 900px，在浏览器本地 OCR，并按大学课程清单与自定义科目关键词生成简版笔记。未配 Key 也能使用，配好视觉模型后可 AI 重读升级。
+4. 在「设置 → 我的科目」添加科目名和 2–5 个关键词，保存后会参与导入归类与 AI 科目识别。详情页可随时修改科目和标签。
+5. 笔记详情默认显示要点、公式和一句话总结；核心概念、知识图、常见错误、考试重点及原文操作收在「更多」中。
+6. 「复习」严格使用 SuperMemo SM-2（Wozniak, 1990）。每日只出现到期卡和最多 5 张新卡。
+7. 定期导出完整 JSON 备份；Anki TSV 可导入 Anki。Markdown 和 PNG 用于单篇分享。
 
-A static single-page web app: plain HTML + CSS + JavaScript, no build step, no backend.
+## 隐私与限制
 
-- **Vision**: OpenAI-compatible vision API (user-supplied key) reads the photo and returns structured JSON.
-- **OCR**: [Tesseract.js](https://github.com/naptha/tesseract.js) runs locally in the browser — the raw handwriting text is searchable even before the AI writes the note.
-- **Formulas**: [KaTeX](https://katex.org/) renders maths beautifully.
-- **Storage**: localStorage only. No accounts, no database, no server of ours.
+- 不用注册或登录，没有后端、数据库或云同步。
+- 笔记、自定义科目、风格画像、学科风格与复习进度保存在当前浏览器 IndexedDB；照片以独立 Blob 资产保存，笔记只记录 `assetId`，避免整份 state 反复携带图片。
+- 首次打开时自动导入旧版 localStorage 笔记，并将其中的内联图片迁移为独立资产；旧数据键暂时保留。换设备或清理浏览器前，请导出完整备份 JSON 并妥善保管；备份含本地 API key，图片会以 data URL 形式写入备份以保持版本 1 兼容。
+- 录音须先征得老师同意，不得偷录。只保存转写文字，不保存音频文件。
+- 风格版式和密度可以学习，但本人字形无法 1:1 复刻，只能从字体库中选最接近的一款逼近。
+- KaTeX、Tesseract.js、Mermaid、html2canvas 均异步、非阻塞加载。CDN 慢或不可达时，页面先以系统字体和原始公式 / 图形文本工作，库到达后自动补渲染。
+- 未配 Key 时仍可使用示例、OCR、规则抽取、SM-2 复习、批注、备份和导出。
 
-## Project structure
+## 文件
 
+- `index.html`：单页应用入口
+- `styles.css`：移动端优先样式
+- `data.js`：数据、示例、OCR 规则与全文检索
+- `storage.js`：IndexedDB 本地存储与旧数据导入
+- `sm2.js`：严格 SM-2 实现
+- `handwriting.js`：随机游走手写渲染
+- `app.js`：界面和全部交互
+- `assets/`：三张示例黑板照片
+- `tests/`：自动化验收
+
+## 测试
+
+```sh
+node tests/core.test.js
+python -m http.server 8080
 ```
-app/
-├── index.html        # the app
-├── styles.css        # premium navy + amber design
-├── app.js            # all logic (import, tags, search, flashcards, export)
-└── samples/          # 3 sample blackboard photos
-    ├── board1.jpg    # calculus — derivatives
-    ├── board2.jpg    # physics — Newton's laws
-    └── board3.jpg    # english — essay structure
-```
 
-## Limitations, honestly
+浏览器真机验证项：麦克风权限、浏览器语音识别自动切换中英文、Whisper 上传转写、触摸批注。开发环境的桌面浏览器测试不能替代这些真机验证。
 
-- Handwriting recognition depends on photo quality. Blurry, dark, or crowded boards will be misread — check the note against the photo before trusting it.
-- The AI transcribes what is visible. It does not invent missing steps.
-- Photos are stored in the browser's local storage (~5 MB limit). Import in batches and export regularly if you capture a lot.
-- Sample photos use pre-computed results; your own uploads need an AI key.
+## 许可证
 
-## Contributing
-
-Pull requests welcome. This project exists to make things convenient for students — if it helps you, it has done its job.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+MIT。仓库地址由项目方填入 `index.html` 的 GitHub 按钮占位链接。
