@@ -12,23 +12,25 @@
     sort: 'new', reviewIndex: 0, reviewQueue: [], revealed: false, reviewDone: false,
     annotationTool: 'pen', annotationColor: '#ffd54f', annotationWidth: 4,
     draftStyle: null, stylePreviewNote: null, recording: false, audioBlob: null,
-    transcript: '', detectedLanguage: '', recognition: null, mediaRecorder: null, chunks: []
+    transcript: '', detectedLanguage: '', recognition: null, mediaRecorder: null, chunks: [],
+    importSummary: '', selectMode: false
   };
-  const libs = { katex: false, tesseract: false, mermaid: false, html2canvas: false };
+  const libs = { katex: false, tesseract: false, mermaid: false };
   const libPromises = {};
 
-  async function persist(message) {
-    state.updatedAt = new Date().toISOString();
+  async function persist(message, target = state) {
+    target.updatedAt = new Date().toISOString();
     try {
-      const result = await Storage.saveState(state);
+      const result = await Storage.saveState(target);
       const savedNotes = new Map((result.state?.notes || []).map(note => [note.id, note]));
-      state.notes.forEach(note => {
+      target.notes.forEach(note => {
         const saved = savedNotes.get(note.id);
         if (!saved) return;
         note.assetId = saved.assetId || '';
         if (saved.image) note.image = saved.image;
         else delete note.image;
       });
+      if (target !== state) state = target;
     } catch (e) {
       toast('本地保存失败：' + e.message, true);
       return false;
@@ -43,6 +45,9 @@
     el.className = 'show' + (isError ? ' error' : '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.className = '', 3800);
+  }
+  function importSummaryMarkup() {
+    return ui.importSummary ? `<div class="import-summary" role="status"><span>${D.esc(ui.importSummary)}</span><button class="text-button" data-action="dismiss-import-summary" aria-label="关闭导入汇总">×</button></div>` : '';
   }
   function loadScript(url, globalName) {
     if (window[globalName]) return Promise.resolve(true);
@@ -71,7 +76,6 @@
       renderDiagrams();
     }
     if (name === 'Tesseract' && window.Tesseract) libs.tesseract = true;
-    if (name === 'html2canvas' && window.html2canvas) libs.html2canvas = true;
   }
   async function loadMath() {
     const css = document.createElement('link');
@@ -103,7 +107,9 @@
     return `<code class="math" data-display="${display}" data-raw="${D.esc(value)}">${D.esc(value)}</code>`;
   }
   function renderDiagrams() {
-    if (!libs.mermaid || !window.mermaid) return;
+    if (!$$('.mermaid-source').length) return;
+    if (!libs.mermaid) { loadMermaid(); return; }
+    if (!window.mermaid) return;
     $$('.mermaid-source').forEach(async el => {
       if (el.dataset.rendered) return;
       el.dataset.rendered = '1';
@@ -144,13 +150,14 @@
   function render() {
     $$('.main-nav button').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
     const views = { dashboard: renderDashboard, timeline: renderTimeline, detail: renderDetail, review: renderReview, settings: renderSettings };
-    app.innerHTML = (views[ui.view] || renderDashboard)();
+    app.innerHTML = importSummaryMarkup() + (views[ui.view] || renderDashboard)();
     postRender();
   }
   function postRender() {
     renderMath(app);
     renderDiagrams();
     hydrateNoteImages();
+    lazyLoadImages();
     if (ui.view === 'detail' && ui.detailTab === 'handwriting') renderHandwrittenView();
     if (ui.view === 'detail' && ui.detailTab === 'photo') setupPhotoEditor();
   }
@@ -167,7 +174,7 @@
   }
   function dueCount() {
     const cards = D.makeCards(state.notes, state.cardReviews);
-    return cards.filter(card => card.review.reps > 0 && card.review.due <= D.today()).length;
+    return cards.filter(card => card.review.due <= D.today()).length;
   }
   function reviewStats() {
     const history = Object.values(state.cardReviews || {}).flatMap(r => r.history || []);
@@ -211,7 +218,7 @@
         <div class="section-head"><div><span class="eyebrow">不用配 Key，先试一下</span><h2>从一张示例黑板开始</h2></div></div>
         <div class="sample-grid">
           ${samples.map((s, i) => `<button class="sample-card" data-action="sample" data-id="${s.id}">
-            <img src="${s.asset}" alt="${D.esc(s.title)}示例黑板照片" loading="lazy">
+            <img data-src="${s.asset}" alt="${D.esc(s.title)}示例黑板照片" loading="lazy" decoding="async">
             <div><span class="subject-pill">${s.subject}</span><h3>${D.esc(s.title)}</h3><p>预计算笔记 · 即点即用</p><span class="sample-arrow">打开笔记 →</span></div>
           </button>`).join('')}
         </div>
@@ -223,7 +230,7 @@
       <section class="local-banner"><strong>你的数据只属于你</strong><p>笔记保存在浏览器 IndexedDB，容量取决于设备与浏览器。换设备或清理浏览器前，请到设置导出完整备份 JSON。无云同步。</p><button class="text-button" data-view="settings">备份与限制 →</button></section>
     `;
   }
-  function emptyNotes() { return `<div class="empty-state">${icon('image')}<h3>还没有笔记</h3><p>导入一张黑板照片，或先打开上方示例。</p></div>`; }
+  function emptyNotes(filtered = false) { return filtered ? `<div class="empty-state">${icon('search')}<h3>没有匹配的笔记，换个关键词试试</h3></div>` : `<div class="empty-state">${icon('image')}<h3>还没有笔记</h3><p>导入一张黑板照片，或先打开上方示例。</p></div>`; }
   function noteImageMarkup(note, placeholder = 'image') {
     if (note.image) return `<img src="${note.image}" alt="" loading="lazy">`;
     if (note.assetId) return `<img data-note-image="${D.esc(note.assetId)}" alt="" loading="lazy">`;
@@ -235,6 +242,21 @@
       catch { img.style.display = 'none'; }
     }));
   }
+  function lazyLoadImages() {
+    const images = $$('img[data-src]');
+    if (!images.length) return;
+    if (!('IntersectionObserver' in window)) { images.forEach(img => { img.src = img.dataset.src; delete img.dataset.src; }); return; }
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        const img = entry.target;
+        img.src = img.dataset.src;
+        delete img.dataset.src;
+        observer.unobserve(img);
+      });
+    });
+    images.forEach(img => observer.observe(img));
+  }
   function noteCard(note) {
     return `<button class="note-card" data-action="open-note" data-id="${note.id}">
       ${noteImageMarkup(note)}
@@ -245,9 +267,9 @@
   function renderTimeline() {
     const subjects = ['全部', ...new Set(state.notes.map(n => n.subject))];
     return `<section class="page-head"><div><span class="eyebrow">LIBRARY</span><h1>全部笔记</h1></div><div class="button-row"><button class="button primary" data-action="import">${icon('plus')} 导入</button><button class="button ghost small" data-action="record">${icon('mic')} 录音转写</button></div></section>
-      <div class="toolbar"><label class="search-box">${icon('search')}<input id="timelineSearch" placeholder="搜索标题、标签、公式、照片原文…" value="${D.esc(ui.query)}" autocomplete="off"></label><select id="subjectFilter" aria-label="按科目筛选">${subjects.map(s => `<option ${ui.subject === s ? 'selected' : ''}>${D.esc(s)}</option>`).join('')}</select><select id="sortOrder" aria-label="排序"><option value="new" ${ui.sort === 'new' ? 'selected' : ''}>最新优先</option><option value="old" ${ui.sort === 'old' ? 'selected' : ''}>最早优先</option></select></div>
-      <div class="batch-bar"><span id="selectionCount">已选 0 篇</span><input id="batchTags" placeholder="批量标签，用逗号分隔"><button class="button small ghost" data-action="batch-tags">添加标签</button><button class="button small ghost" data-action="export-selected">导出所选</button></div>
-      <div id="timelineResults">${timelineResults()}</div>`;
+      <div class="toolbar"><label class="search-box">${icon('search')}<input id="timelineSearch" placeholder="搜索标题、标签、公式、照片原文…" value="${D.esc(ui.query)}" autocomplete="off"></label><div class="toolbar-selects"><select id="subjectFilter" aria-label="按科目筛选">${subjects.map(s => `<option ${ui.subject === s ? 'selected' : ''}>${D.esc(s)}</option>`).join('')}</select><select id="sortOrder" aria-label="排序"><option value="new" ${ui.sort === 'new' ? 'selected' : ''}>最新优先</option><option value="old" ${ui.sort === 'old' ? 'selected' : ''}>最早优先</option></select></div><button class="button ghost small" data-action="toggle-select-mode">${ui.selectMode ? '完成' : '选择'}</button></div>
+      ${ui.selectMode ? '<div class="batch-bar"><span id="selectionCount">已选 0 篇</span><input id="batchTags" placeholder="批量标签，用逗号分隔"><button class="button small ghost" data-action="batch-tags">添加标签</button><button class="button small ghost" data-action="export-selected">导出所选</button></div>' : ''}
+      <div id="timelineResults" class="${ui.selectMode ? 'selection-mode' : ''}">${timelineResults()}</div>`;
   }
   function timelineResults() {
     const results = ui.query.trim() ? D.searchNotes(state.notes, ui.query) : state.notes.map(note => ({ note, photoHit: false }));
@@ -255,7 +277,7 @@
       for (let i = results.length - 1; i >= 0; i--) if (results[i].note.subject !== ui.subject) results.splice(i, 1);
     }
     results.sort((a, b) => ui.sort === 'new' ? b.note.date.localeCompare(a.note.date) : a.note.date.localeCompare(b.note.date));
-    if (!results.length) return emptyNotes();
+    if (!results.length) return emptyNotes(Boolean(ui.query.trim()) || ui.subject !== '全部');
     const groups = {};
     results.forEach(result => {
       const date = result.note.date;
@@ -269,15 +291,22 @@
     const note = currentNote();
     if (!note) return `<div class="empty-state"><h2>笔记不存在</h2><button class="button primary" data-view="timeline">返回全部笔记</button></div>`;
     return `<div class="detail-top"><button class="text-button" data-view="timeline">${icon('back')} 全部笔记</button><div class="detail-actions"><button class="icon-button" data-action="duplicate" title="复制">${icon('copy')}</button><button class="icon-button" data-action="export-note" title="导出 Markdown">${icon('download')}</button><button class="icon-button danger" data-action="delete-note" title="删除">${icon('trash')}</button></div></div>
-      <header class="detail-head"><div class="meta-row"><select id="noteSubject" class="subject-select" aria-label="笔记科目">${subjectOptions(note.subject, state.notes.map(n => n.subject))}</select><time>${D.esc(note.date)}</time>${note.type === 'recording' ? `<span class="source-pill">转写自录音</span>` : ''}</div><h1>${D.esc(note.title)}</h1><div class="tag-row editable-tags">${note.tags.map(t => `<span class="tag">${D.esc(t)}<button data-action="remove-tag" data-tag="${D.esc(t)}" aria-label="移除标签">×</button></span>`).join('')}<input id="newTag" placeholder="+ 标签" maxlength="20"><button class="text-button" data-action="add-tag">添加</button></div></header>
+      <header class="detail-head"><div class="meta-row"><select id="noteSubject" class="subject-select" aria-label="笔记科目">${subjectOptions(note.subject, state.notes.map(n => n.subject))}</select><time>${D.esc(note.date)}</time>${note.type === 'recording' ? `<span class="source-pill">转写自录音</span>` : ''}</div><h1 class="editable-item editable-title"><span contenteditable="plaintext-only" spellcheck="false" data-field="title" aria-label="编辑笔记标题">${D.esc(note.title)}</span>${contentControls('title')}</h1><div class="tag-row editable-tags">${note.tags.map(t => `<span class="tag">${D.esc(t)}<button data-action="remove-tag" data-tag="${D.esc(t)}" aria-label="移除标签">×</button></span>`).join('')}<input id="newTag" placeholder="+ 标签" maxlength="20"><button class="text-button" data-action="add-tag">添加</button></div></header>
       <div class="tabs" role="tablist"><button role="tab" aria-selected="${ui.detailTab === 'structured'}" data-action="tab" data-tab="structured">结构化笔记</button><button role="tab" aria-selected="${ui.detailTab === 'handwriting'}" data-action="tab" data-tab="handwriting">手写视图</button><button role="tab" aria-selected="${ui.detailTab === 'photo'}" data-action="tab" data-tab="photo">照片与批注</button></div>
       <div class="detail-content">${ui.detailTab === 'structured' ? structuredView(note) : ui.detailTab === 'handwriting' ? handwritingView(note) : photoView(note)}</div>`;
   }
+  function contentControls(field, index = '') {
+    return `<span class="content-actions"><button class="text-button tiny" data-action="save-content" data-field="${field}" data-index="${index}">保存</button>${['points', 'formulas'].includes(field) ? `<button class="text-button tiny danger" data-action="delete-content" data-field="${field}" data-index="${index}">删除</button>` : ''}</span>`;
+  }
+  function editableContent(value, field, index = '', placeholder = '点击编辑') {
+    return `<span class="editable-item"><span contenteditable="plaintext-only" spellcheck="false" data-field="${field}" data-index="${index}" data-placeholder="${D.esc(placeholder)}" aria-label="${D.esc(placeholder)}">${D.esc(value)}</span>${contentControls(field, index)}</span>`;
+  }
   function structuredView(note) {
     return `<div class="structured-grid answer-grid"><div class="main-column">
-      <section class="paper-section"><h2>要点</h2>${note.points.length ? `<ol class="point-list">${note.points.map(p => `<li>${D.esc(p)}</li>`).join('')}</ol>` : '<p class="muted">暂无要点</p>'}</section>
-      ${note.formulas.length ? `<section class="paper-section"><h2>公式</h2><div class="formula-list">${note.formulas.map(f => `<div>${mathCode(f, true)}</div>`).join('')}</div></section>` : ''}
-      ${note.summary ? `<section class="paper-section"><h2>一句话总结</h2><p class="summary-text">${D.esc(note.summary)}</p></section>` : ''}
+      <section class="paper-section"><div class="inline-heading"><h2>要点</h2><button class="text-button tiny" data-action="add-content" data-field="points">+ 添加要点</button></div>${note.points.length ? `<ol class="point-list">${note.points.map((p, i) => `<li>${editableContent(p, 'points', i, '编辑要点')}</li>`).join('')}</ol>` : '<p class="muted">暂无要点</p>'}</section>
+      <section class="paper-section"><div class="inline-heading"><h2>公式</h2><button class="text-button tiny" data-action="add-content" data-field="formulas">+ 添加公式</button></div>${note.formulas.length ? `<div class="formula-list">${note.formulas.map((f, i) => `<div>${editableContent(f, 'formulas', i, '编辑公式')}</div>`).join('')}</div>` : '<p class="muted">暂无公式</p>'}</section>
+      <section class="paper-section"><h2>一句话总结</h2>${editableContent(note.summary, 'summary', '', '补充一句话总结')}</section>
+      ${note.type !== 'ai' ? '<section class="paper-section ai-upgrade"><h2>识别升级</h2><p class="muted">本地 OCR 可能识别错字。配置 Key 后可让 AI 按原照片重新整理。</p><button class="button ghost full" data-action="ai-reread">AI 重读升级完整版</button></section>' : ''}
       </div></div>
       <details class="more-details"><summary>更多</summary><div class="structured-grid">
       <div class="main-column">
@@ -286,7 +315,7 @@
       </div><aside class="side-column">
         ${note.mistakes.length ? `<section class="paper-section warning-section"><h2>常见错误</h2><ul>${note.mistakes.map(x => `<li>${D.esc(x)}</li>`).join('')}</ul></section>` : ''}
         ${note.exam.length ? `<section class="paper-section exam-section"><h2>考试重点</h2><ul>${note.exam.map(x => `<li>${D.esc(x)}</li>`).join('')}</ul></section>` : ''}
-        <section class="paper-section"><h2>原文与操作</h2><button class="button ghost full" data-action="toggle-ocr">${note.ocr ? '查看照片 / 转写原文' : '查看笔记'}</button><div id="ocrBox" class="ocr-box" hidden>${D.esc(note.ocr || '此笔记没有 OCR 原文。')}</div><button class="button ghost full" data-action="copy-plain">复制纯文本</button><button class="button ghost full" data-action="ai-reread">AI 重读升级完整版</button>${note.type === 'recording' ? `<label class="tiny muted">转写语言<select id="noteLanguage"><option ${note.language === '中文' ? 'selected' : ''}>中文</option><option ${note.language === '英文' ? 'selected' : ''}>英文</option><option ${note.language === '未确定' ? 'selected' : ''}>未确定</option></select></label><button class="button ghost full" data-action="regenerate-transcript">按此语言重新生成笔记</button>` : ''}<button class="button ghost full" data-action="export-note">导出 Markdown</button><p class="tiny muted">来源：${note.type === 'sample' ? '内置示例' : note.type === 'recording' ? '录音转写' : (note.assetId || note.image) ? '本地照片' : '手动笔记'}</p></section>
+        <section class="paper-section"><h2>原文与操作</h2><button class="button ghost full" data-action="toggle-ocr">${note.ocr ? '查看照片 / 转写原文' : '查看笔记'}</button><div id="ocrBox" class="ocr-box" hidden>${D.esc(note.ocr || '此笔记没有 OCR 原文。')}</div><button class="button ghost full" data-action="copy-plain">复制纯文本</button>${note.type === 'recording' ? `<label class="tiny muted">转写语言<select id="noteLanguage"><option ${note.language === '中文' ? 'selected' : ''}>中文</option><option ${note.language === '英文' ? 'selected' : ''}>英文</option><option ${note.language === '未确定' ? 'selected' : ''}>未确定</option></select></label><button class="button ghost full" data-action="regenerate-transcript">按此语言重新生成笔记</button>` : ''}<button class="button ghost full" data-action="export-note">导出 Markdown</button><p class="tiny muted">来源：${note.type === 'sample' ? '内置示例' : note.type === 'recording' ? '录音转写' : (note.assetId || note.image) ? '本地照片' : '手动笔记'}</p></section>
       </aside></div></details>`;
   }
   function activeStyle(note) {
@@ -425,7 +454,7 @@
         <section class="settings-card"><h2>录音转写</h2><p class="muted">优先浏览器语音识别；不可用时使用下方 Whisper 兼容接口。Whisper 不传 language，自动识别语言。</p><form id="whisperForm"><label>Whisper endpoint<input id="whisperEndpoint" type="url" placeholder="https://api.example.com/v1/audio/transcriptions" value="${D.esc(settings.whisperEndpoint)}"></label><label>模型名<input id="whisperModel" value="${D.esc(settings.whisperModel)}"></label><label>API key<input id="whisperKey" type="password" autocomplete="off" value="${D.esc(settings.apiKey)}"></label><button class="button ghost">保存转写设置</button></form><p class="tiny muted">录音须先征得老师同意，不得偷录。只保存转写文字，不保存音频文件。</p></section>
         ${customSubjectSettings()}
         <section class="settings-card"><h2>备份与导出</h2><p class="muted">完整备份包含笔记、标签、压缩照片、风格画像、学科风格与复习进度。导入可完整恢复。</p><div class="button-row"><button class="button primary" data-action="backup">导出完整 JSON</button><button class="button ghost" data-action="import-backup">导入备份</button><button class="button ghost" data-action="export-all-md">全部导出 Markdown</button><button class="button ghost" data-action="export-anki">导出 Anki TSV</button></div><p class="tiny muted">笔记存于浏览器 IndexedDB，API key 存在 localStorage；换设备靠完整备份 JSON。无云同步。风格画像也只在本地保存。</p></section>
-        <section class="settings-card open-source"><h2>开源与透明</h2><p>LectureLens 使用 <strong>MIT 许可证</strong>：可自由使用、修改与分发，需保留版权和许可证声明。</p><div class="button-row"><a class="button ghost" href="README.md" target="_blank" rel="noopener">README</a><a class="button ghost" href="LICENSE" target="_blank" rel="noopener">LICENSE</a><a class="button ghost" href="https://github.com/your-name/lecturelens" target="_blank" rel="noopener" aria-label="GitHub 仓库占位地址">GitHub 仓库（占位）</a></div><p class="tiny muted">可选 KaTeX、Tesseract.js、Mermaid、html2canvas 异步加载；CDN 不可达时降级显示，不会白屏。公式与知识图会迟后补渲染。</p></section>
+        <section class="settings-card open-source"><h2>开源与透明</h2><p>LectureLens 使用 <strong>MIT 许可证</strong>：可自由使用、修改与分发，需保留版权和许可证声明。</p><div class="button-row"><a class="button ghost" href="README.md" target="_blank" rel="noopener">README</a><a class="button ghost" href="LICENSE" target="_blank" rel="noopener">LICENSE</a><a class="button ghost" href="https://github.com/your-name/lecturelens" target="_blank" rel="noopener" aria-label="GitHub 仓库占位地址">GitHub 仓库（占位）</a></div><p class="tiny muted">可选 KaTeX 异步加载，Mermaid 与 Tesseract.js 按需加载；CDN 不可达时降级显示，不会白屏。公式与知识图会迟后补渲染。</p></section>
       </div>
       ${styleSettings()}`;
   }
@@ -475,39 +504,67 @@
     setTimeout(() => $('.modal input, .modal button')?.focus(), 20);
   }
   function openImport() {
-    modal('批量导入课堂照片', `<form id="importForm"><div class="drop-zone" id="dropZone">${icon('image')}<strong>选择一张或多张黑板照片</strong><span>手机相册 / 电脑多选上传 · 自动压缩到最宽 900px</span><label class="button primary">选择照片<input id="photoFiles" type="file" accept="image/*" multiple hidden></label><p id="fileList" class="tiny muted"></p></div><label class="check-line"><input type="checkbox" id="importAI"> 配好 Key 时，用 AI 重读并建议科目与标签（不配则用本地 OCR + 规则）</label><p class="tiny muted">科目自动归类，标签由规则或 AI 生成，导入后可在详情页修改。照片压缩后保存在浏览器 IndexedDB。文件日期优先作为时间戳。</p><button class="button primary full" type="submit">开始整理</button></form>`);
-    $('#photoFiles').onchange = e => { $('#fileList').textContent = `已选择 ${e.target.files.length} 张照片`; };
-    $('#importForm').onsubmit = async e => {
-      e.preventDefault();
-      const files = [...$('#photoFiles').files];
-      if (!files.length) return toast('请先选择照片', true);
-      const useAI = $('#importAI').checked && settings.apiKey;
-      if (!settings.apiKey) toast('未配 Key：已用规则生成简版笔记');
-      modal('正在整理', `<div class="progress-track"><i id="importProgress" style="width:0%"></i></div><p id="importStatus">准备本地压缩…</p><p class="tiny muted">OCR 在浏览器本地运行；第一次使用需要下载语言数据。</p>`);
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        $('#importStatus').textContent = `第 ${i + 1}/${files.length} 张：${file.name}`;
-        try {
-          const image = await D.compressFile(file);
-          let ocr = '';
-          if (await loadTesseract() && window.Tesseract) {
-            $('#importStatus').textContent = `第 ${i + 1}/${files.length} 张：本地 OCR…`;
-            try { const worker = await Tesseract.createWorker('eng+chi_sim', 1, { logger: m => { if (m.status === 'recognizing text') $('#importProgress').style.width = `${(i + m.progress * 0.8) / files.length * 100}%`; } }); const result = await worker.recognize(image); ocr = result.data.text; await worker.terminate(); }
-            catch { ocr = ''; toast('OCR 库不可达，已用文件名生成简版笔记', true); }
-          } else toast('OCR 库不可达，已降级生成简版笔记', true);
-          const sourceText = ocr || file.name.replace(/\.[^.]+$/, '');
-          const subject = D.normalizeSubject(sourceText.replace(/\s+/g, ''), state.customSubjects);
-          let fields = D.extractRules(sourceText, subject);
-          if (useAI && settings.endpoint && settings.model) {
-            try { fields = await aiReadImage(image, subject); } catch (e) { toast('AI 读取失败，保留本地简版：' + e.message, true); }
-          }
-          const note = D.newNote({ ...fields, subject: D.normalizeSubject(fields.subject || subject, state.customSubjects), image, ocr, type: 'photo', date: (file.lastModified ? new Date(file.lastModified) : new Date()).toISOString().slice(0, 10) });
-          state.notes.unshift(note);
-          if (!await persist()) break;
-        } catch (e) { toast(`无法导入 ${file.name}：${e.message}`, true); }
-      }
-      closeModal(); navigate('timeline');
-    };
+    modal('批量导入课堂照片', `<div class="import-actions"><label class="button primary file-button">拍黑板<input id="cameraPhoto" type="file" accept="image/*" capture="environment" hidden></label><label class="button ghost file-button">从相册选<input id="photoFiles" type="file" accept="image/*" multiple hidden></label></div><label class="check-line"><input type="checkbox" id="importAI" checked> 配好 Key 时，用 AI 重读并建议科目与标签（不配则用本地 OCR + 规则）</label><p class="tiny muted">选择照片后自动开始，科目自动归类，标签由规则或 AI 生成。照片压缩后保存在浏览器 IndexedDB，文件日期优先作为时间戳。</p>`);
+    const start = files => { if (files.length) runImport(files); };
+    $('#cameraPhoto').onchange = e => start([...e.target.files]);
+    $('#photoFiles').onchange = e => start([...e.target.files]);
+  }
+  async function runImport(files) {
+    const useAI = $('#importAI')?.checked && settings.apiKey;
+    if (!settings.apiKey) toast('未配 Key：已用规则生成简版笔记');
+    modal('正在整理', `<div class="progress-track"><i id="importProgress" class="indeterminate"></i></div><p id="importStatus">准备本地压缩…</p><p class="tiny muted">OCR 在浏览器本地运行；第一次使用需要下载语言数据。</p>`);
+    const imported = [];
+    let lowQuality = 0;
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      $('#importStatus').textContent = `第 ${i + 1}/${files.length} 张：${file.name}`;
+      try {
+        const image = await D.compressFile(file);
+        let ocr = '';
+        if (await loadTesseract() && window.Tesseract) {
+          $('#importStatus').textContent = `第 ${i + 1}/${files.length} 张：正在准备本地 OCR…`;
+          const progress = $('#importProgress');
+          progress.classList.add('indeterminate');
+          try {
+            const worker = await Tesseract.createWorker('eng+chi_sim', 1, { logger: m => {
+              const status = { 'loading tesseract core': '正在加载 OCR 引擎…', 'loading language traineddata': '正在下载中文与英文识别数据…', 'initializing api': '正在初始化本地 OCR…' }[m.status];
+              if (status) $('#importStatus').textContent = `第 ${i + 1}/${files.length} 张：${status}`;
+              if (m.status === 'recognizing text') {
+                progress.classList.remove('indeterminate');
+                progress.style.width = `${(i + 0.1 + m.progress * 0.8) / files.length * 100}%`;
+              }
+            } });
+            const result = await worker.recognize(image);
+            ocr = result.data.text;
+            await worker.terminate();
+          } catch { ocr = ''; toast('OCR 库不可达，已用文件名生成简版笔记', true); }
+        } else toast('OCR 库不可达，已降级生成简版笔记', true);
+        const sourceText = ocr || file.name.replace(/\.[^.]+$/, '');
+        const subject = D.normalizeSubject(sourceText.replace(/\s+/g, ''), state.customSubjects);
+        let fields = D.extractRules(sourceText, subject);
+        if (useAI && settings.endpoint && settings.model) {
+          try { fields = await aiReadImage(image, subject); } catch (e) { toast('AI 读取失败，保留本地简版：' + e.message, true); }
+        }
+        const note = D.newNote({ ...fields, subject: D.normalizeSubject(fields.subject || subject, state.customSubjects), image, ocr, type: 'photo', date: (file.lastModified ? new Date(file.lastModified) : new Date()).toISOString().slice(0, 10) });
+        const nextState = { ...state, notes: [note, ...state.notes] };
+        if (!await persist('', nextState)) {
+          if (note.assetId) await Storage.deleteAsset(note.assetId).catch(() => {});
+          continue;
+        }
+        imported.push(note);
+        if (ocr.replace(/\s+/g, '').length < 40) lowQuality++;
+        $('#importProgress').classList.remove('indeterminate');
+        $('#importProgress').style.width = `${(i + 1) / files.length * 100}%`;
+      } catch (e) { toast(`无法导入 ${file.name}：${e.message || '图片无法解码，请换一张 JPG、PNG 或 WebP 图片'}`, true); }
+    }
+    ui.query = '';
+    ui.subject = '全部';
+    ui.selectMode = false;
+    ui.importSummary = imported.length
+      ? `已导入 ${imported.length} 篇${lowQuality ? `，${lowQuality} 篇识别质量偏低` : ''}${imported.length === 1 ? '，已打开笔记详情' : ''}`
+      : '没有导入成功，请换一张照片重试';
+    closeModal();
+    navigate(imported.length === 1 ? 'detail' : 'timeline', imported[0]?.id);
   }
   async function openSample(id) {
     const definition = D.sampleDefinitions.find(s => s.id === id);
@@ -564,7 +621,7 @@
     try {
       const image = note.image || await Storage.getAssetDataUrl(note.assetId);
       const fields = await aiReadImage(image, note.subject);
-      Object.assign(note, fields, { ocr: note.ocr, updatedAt: new Date().toISOString() });
+      Object.assign(note, fields, { type: 'ai', ocr: note.ocr, updatedAt: new Date().toISOString() });
       persist('已升级为 AI 完整版'); render();
     }
     catch (e) { toast(e.message, true); }
@@ -736,6 +793,30 @@
     download(rows.map(r => r.join('\t')).join('\n'), 'LectureLens-Anki.tsv', 'text/tab-separated-values;charset=utf-8');
     toast(`已导出 ${rows.length} 张卡片`);
   }
+  async function saveEditableContent(editor) {
+    const note = currentNote();
+    if (!note) return;
+    const field = editor.dataset.field;
+    const index = Number(editor.dataset.index);
+    const value = editor.innerText.replace(/\r/g, '').trim();
+    const previous = field === 'title' ? note.title : field === 'summary' ? note.summary : note[field][index];
+    if (value === previous) return;
+    if (!value && field !== 'summary') {
+      editor.innerText = previous;
+      return toast('内容不能为空', true);
+    }
+    if (field === 'title') note.title = value;
+    else if (field === 'summary') note.summary = value;
+    else note[field][index] = value;
+    if (!await persist('内容已保存')) {
+      if (field === 'title') note.title = previous;
+      else if (field === 'summary') note.summary = previous;
+      else note[field][index] = previous;
+      editor.innerText = previous;
+      return;
+    }
+    render();
+  }
   function bindEvents() {
     document.addEventListener('click', async e => {
       const viewBtn = e.target.closest('[data-view]');
@@ -744,6 +825,8 @@
       if (!btn) return;
       const action = btn.dataset.action;
       const note = currentNote();
+      if (action === 'dismiss-import-summary') { ui.importSummary = ''; render(); return; }
+      if (action === 'toggle-select-mode') { ui.selectMode = !ui.selectMode; render(); return; }
       if (action === 'close-modal') { if (e.target === btn || e.target.closest('[data-action="close-modal"]')?.classList.contains('icon-button')) closeModal(); return; }
       if (action === 'delete-custom-subject') {
         state.customSubjects = (state.customSubjects || []).filter(item => item.name !== btn.dataset.subject);
@@ -783,6 +866,23 @@
       if (action === 'ai-reread' && note) return aiReread(note);
       if (action === 'regenerate-transcript' && note) return regenerateTranscript(note);
       if (action === 'toggle-ocr') { const box = $('#ocrBox'); if (box) box.hidden = !box.hidden; return; }
+      if (action === 'save-content' && note) { const editor = btn.closest('.editable-item')?.querySelector('[contenteditable]'); if (editor) saveEditableContent(editor); return; }
+      if (action === 'delete-content' && note) {
+        const field = btn.dataset.field, index = Number(btn.dataset.index);
+        const [removed] = note[field].splice(index, 1);
+        if (!await persist('内容已删除')) note[field].splice(index, 0, removed);
+        else render();
+        return;
+      }
+      if (action === 'add-content' && note) {
+        const field = btn.dataset.field;
+        const value = (field === 'formulas' ? prompt('输入公式，支持 LaTeX') : prompt('输入新要点'))?.trim();
+        if (!value) return;
+        note[field].push(value);
+        if (!await persist('内容已添加')) note[field].pop();
+        else render();
+        return;
+      }
       if (action === 'add-tag' && note) { const input = $('#newTag'); const tag = input.value.trim(); if (tag && !note.tags.includes(tag)) { note.tags.push(tag); persist(); render(); } input?.focus(); return; }
       if (action === 'remove-tag' && note) { note.tags = note.tags.filter(t => t !== btn.dataset.tag); persist(); render(); return; }
       if (action === 'export-handwriting') { const c = $('#handwritingCanvas'); if (c) { c.toBlob(blob => download(blob, note.title + '-手写.png')); toast('正在导出 PNG'); } return; }
@@ -802,7 +902,7 @@
       if (action === 'export-anki') return exportAnki();
       if (action === 'batch-tags') { const selected = $$('[data-select-note]:checked').map(x => state.notes.find(n => n.id === x.dataset.selectNote)).filter(Boolean); const tags = $('#batchTags').value.split(/[,，]/).map(s => s.trim()).filter(Boolean); if (!selected.length || !tags.length) return toast('请选择笔记并填写标签', true); selected.forEach(n => n.tags = [...new Set([...n.tags, ...tags])]); persist('已批量添加标签'); render(); return; }
       if (action === 'export-selected') { const selected = $$('[data-select-note]:checked').map(x => state.notes.find(n => n.id === x.dataset.selectNote)).filter(Boolean); if (!selected.length) return toast('请先选择笔记', true); download(selected.map(noteMarkdown).join('\n---\n'), 'LectureLens-selected.md'); return; }
-      if (action === 'reload-libs') { loadMath(); loadMermaid(); loadTesseract(); loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', 'html2canvas').then(ok => libs.html2canvas = ok); toast('可选库正在后台异步加载'); return; }
+      if (action === 'reload-libs') { loadMath(); if ($('.mermaid-source')) loadMermaid(); toast('公式库已加载；OCR 将在导入照片时按需加载'); return; }
       if (action === 'save-profile') { state.profile = D.clone(ui.draftStyle || D.SAMPLE_STYLE); persist('我的风格已保存'); return; }
       if (action === 'use-math-sample') { ui.draftStyle = D.clone(D.SAMPLE_STYLE); postStyleRender(); toast('已套用数学样本风格'); return; }
       if (action === 'save-subject-style' || action === 'overwrite-style') { const subject = btn.dataset.subject || ui.styleSubject || subjectList()[0]; state.subjectStyles[subject] = D.clone(ui.draftStyle || state.profile || D.DEFAULT_STYLE); persist(`已保存「${subject}」风格`); render(); return; }
@@ -863,6 +963,8 @@
     }, true);
     document.addEventListener('keydown', e => {
       if (e.target.id === 'newTag' && e.key === 'Enter') { e.preventDefault(); $('[data-action="add-tag"]').click(); }
+      if (e.target.isContentEditable && e.key === 'Enter') { e.preventDefault(); e.target.closest('.editable-item')?.querySelector('[data-action="save-content"]')?.click(); }
+      if (e.target.isContentEditable && e.key === 'Escape') { e.target.blur(); render(); }
       if (e.key === 'Escape') closeModal();
       if (e.target.id === 'transcriptText') ui.transcript = e.target.value;
     });
@@ -875,11 +977,9 @@
       toast('IndexedDB 不可用，已读取旧数据；请导出备份。' + e.message, true);
     }
     bindEvents();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
     render();
     setTimeout(() => loadMath(), 100);
-    setTimeout(() => loadMermaid(), 800);
-    setTimeout(() => loadTesseract(), 1500);
-    setTimeout(() => loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', 'html2canvas').then(ok => libs.html2canvas = ok), 2200);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

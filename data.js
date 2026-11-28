@@ -77,7 +77,7 @@
 
   const sampleDefinitions = [
     {
-      id: 'sample-calculus', asset: 'assets/calculus-blackboard.png', title: '基本求导与链式法则',
+      id: 'sample-calculus', asset: 'assets/calculus-blackboard.webp', title: '基本求导与链式法则',
       subject: '数学', tags: ['求导', '链式法则'],
       ocr: "求导 (x^n)' = n·x^(n-1) (uv)' = u'v + uv' (sin x)' = cos x 链式法则：y = f(u), u = g(x) y' = f'(u)·g'(x) 例：y = (2x+1)^3 → y' = 6(2x+1)^2 复合函数别漏内层导数",
       points: [
@@ -96,7 +96,7 @@
       mermaid: 'flowchart TD\n  A["求导"] --> B["幂函数法则"]\n  A --> C["乘积法则"]\n  A --> D["正弦求导"]\n  A --> E["链式法则"]\n  E --> F["y = f(u), u = g(x)"]\n  E --> G["y′ = f′(u)·g′(x)"]\n  H["例：y = (2x+1)³"] --> I["y′ = 6(2x+1)²"]'
     },
     {
-      id: 'sample-physics', asset: 'assets/physics-blackboard.png', title: '牛顿运动定律',
+      id: 'sample-physics', asset: 'assets/physics-blackboard.webp', title: '牛顿运动定律',
       subject: '物理', tags: ['牛顿定律', '力与运动'],
       ocr: '牛顿运动定律 第一定律：不受力 → 匀速直线运动 / 静止 第二定律：F合 = ma 第三定律：作用力与反作用力 大小相等、方向相反 例：m = 2 kg, a = 3 m/s² F = ma = 2 × 3 = 6 N 注意：F合 才是加速度的原因',
       points: [
@@ -114,7 +114,7 @@
       mermaid: 'flowchart TD\n  A["牛顿运动定律"] --> B["第一定律：不受力"]\n  A --> C["第二定律：F合 = ma"]\n  A --> D["第三定律：作用力与反作用力"]\n  C --> E["F合"]\n  C --> F["ma"]\n  D --> G["大小相等"]\n  D --> H["方向相反"]'
     },
     {
-      id: 'sample-english', asset: 'assets/english-blackboard.png', title: '议论文写作结构',
+      id: 'sample-english', asset: 'assets/english-blackboard.webp', title: '议论文写作结构',
       subject: '英语', tags: ['议论文', '写作结构'],
       ocr: 'Argumentative Writing Introduction: Hook → Background → Thesis Body: Topic sentence → Evidence → Explanation Conclusion: Restate thesis → Final thought Thesis: Because [reason 1], [reason 2], [reason 3], [claim]. Evidence is not explanation',
       points: [
@@ -171,7 +171,7 @@
         canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
         resolve(canvas.toDataURL('image/jpeg', quality));
       };
-      img.onerror = reject;
+      img.onerror = () => reject(new Error('图片无法解码，请换一张 JPG、PNG 或 WebP 图片'));
       img.src = url;
     });
   }
@@ -193,7 +193,7 @@
     const clean = text.replace(/\r/g, '').trim();
     const lines = clean.split('\n').map(s => s.trim()).filter(Boolean);
     const formulas = clean.split(/\n|。|；/).map(s => s.trim()).filter(s => /[=≈∝∫∑√]|\\[a-z]+|[a-z]\^/.test(s) && s.length < 160).slice(0, 12).map(ocrToLatex);
-    const points = (lines.length ? lines : clean.split(/[。！？]/)).map(s => s.trim()).filter(s => s.length > 1 && s.length < 220).slice(0, 10);
+    const points = (lines.length ? lines : clean.split(/[。！？]/)).map(s => s.trim().replace(/\s+/g, '')).filter(s => s.length > 1 && s.length < 220).slice(0, 10);
     return {
       title: (points[0] || '未命名课堂笔记').replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '$1').slice(0, 36), subject,
       tags: [subject, ...(formulas.length ? ['公式'] : []), ...(clean.includes('∵') || clean.includes('因此') ? ['推理'] : [])].filter(Boolean),
@@ -206,20 +206,22 @@
     };
   }
   function searchNotes(notes, query) {
-    const q = query.trim().toLowerCase();
+    const normalize = value => String(value ?? '').replace(/\s+/g, '').toLowerCase();
+    const q = normalize(query);
     if (!q) return [];
     const fields = ['title', 'subject', 'tags', 'points', 'summary', 'formulas', 'ocr', 'concepts', 'mermaid', 'mistakes', 'exam'];
+    const fieldText = (note, field) => normalize(Array.isArray(note[field]) ? note[field].join(' ') : note[field]);
     const evaluate = needle => notes.map(note => {
-      const matches = fields.filter(f => Array.isArray(note[f]) ? note[f].join(' ').toLowerCase().includes(needle) : String(note[f] || '').toLowerCase().includes(needle));
-      return { note, matches, photoHit: String(note.ocr || '').toLowerCase().includes(needle) };
+      const matches = fields.filter(f => fieldText(note, f).includes(needle));
+      return { note, matches, photoHit: fieldText(note, 'ocr').includes(needle) };
     }).filter(x => x.matches.length);
     const exact = evaluate(q);
     if (exact.length) return exact;
     const tokens = [...new Set([...q.match(/[a-z0-9]+/g) || [], ...q.match(/[\u3400-\u9fff]{2}/g) || []])].filter(t => !/^(什么|为什么|怎么|如何|哪些|可以|是否|因为|所以|的)/.test(t));
     return notes.map(note => {
-      const text = fields.map(f => Array.isArray(note[f]) ? note[f].join(' ') : String(note[f] || '')).join(' ').toLowerCase();
+      const text = fields.map(f => fieldText(note, f)).join(' ');
       const hits = tokens.filter(t => text.includes(t));
-      return { note, score: hits.length, photoHit: tokens.some(t => String(note.ocr || '').toLowerCase().includes(t)) };
+      return { note, score: hits.length, photoHit: tokens.some(t => fieldText(note, 'ocr').includes(t)) };
     }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).map(({ note, photoHit }) => ({ note, matches: ['相关词'], photoHit }));
   }
 

@@ -40,6 +40,11 @@ for (const card of cards.filter(c => c.type === 'choice')) {
   for (const option of card.options) assert.ok(notes.filter(n => n.subject === '数学' && n.id !== card.noteId).some(n => n.points.includes(option)) || option === card.answer);
 }
 assert.equal(D.searchNotes(notes, '内层导数')[0].photoHit, true);
+const spacedOcr = D.newNote({ ocr: '不 受 力\n匀 速 直 线 运 动\n第 二 定 律' });
+for (const query of ['不受力', '匀速直线运动', '第二定律']) {
+  assert.equal(D.searchNotes([spacedOcr], query)[0]?.note.id, spacedOcr.id);
+}
+assert.deepEqual(D.extractRules('不 受 力\n匀 速 直 线 运 动', '大学物理').points, ['不受力', '匀速直线运动']);
 assert.equal(D.normalizeSubject('高等数学'), '高等数学');
 assert.equal(D.normalizeSubject('边际效用递减', [{ name: '微观经济学', keywords: ['边际', '供需', '效用'] }]), '微观经济学');
 assert.notEqual(D.normalizeSubject('目光所及'), '大学物理');
@@ -93,4 +98,16 @@ assert.ok(/Storage\.copyAsset\(/.test(app) && /Storage\.deleteAsset\(/.test(app)
 const storageSource = fs.readFileSync(path.join(__dirname, '..', 'storage.js'), 'utf8');
 assert.ok(/const DB_VERSION = 2/.test(storageSource) && /ASSET_STORE = 'assets'/.test(storageSource), 'assets must use a versioned object store');
 assert.ok(/getAssetDataUrl/.test(storageSource) && /getAssetUrl/.test(storageSource), 'asset readers must be available');
-console.log('PASS: SM-2 acceptance, card rules, search, backup round-trip, samples, async scripts, asset storage contracts, prohibited-feature scan');
+assert.ok(D.sampleDefinitions.every(s => s.asset.endsWith('.webp')), 'sample photos must use WebP');
+assert.ok(!/html2canvas/.test(app), 'unused html2canvas must not load');
+assert.ok(app.includes('capture="environment"') && !app.includes('开始整理'), 'photo import must start from the picker');
+assert.ok(/save-content/.test(app) && /delete-content/.test(app) && /add-content/.test(app), 'imported note content must be editable');
+assert.ok(app.includes('没有匹配的笔记，换个关键词试试'), 'filtered empty states need a search-specific message');
+assert.ok(/cards\.filter\(card => card\.review\.due <= D\.today\(\)\)/.test(app), 'new due cards must count');
+assert.ok(app.indexOf('data-action="ai-reread"') < app.indexOf('<details class="more-details">'), 'AI reread belongs in the main column');
+const boot = app.slice(app.indexOf('async function boot()'));
+assert.ok(!/loadTesseract\(\)/.test(boot), 'OCR must not load on cold start');
+assert.ok(/serviceWorker\.register\('service-worker\.js'\)\.catch/.test(app), 'service worker registration must fail silently');
+const sw = fs.readFileSync(path.join(__dirname, '..', 'service-worker.js'), 'utf8');
+assert.ok(sw.includes("request.mode === 'navigate'") && sw.includes("url.origin !== self.location.origin"), 'offline shell must not cache cross-origin API requests');
+console.log('PASS: SM-2 acceptance, card rules, search, backup round-trip, samples, async scripts, asset storage contracts, import/editing/offline contracts, prohibited-feature scan');
